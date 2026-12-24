@@ -1,10 +1,9 @@
-name: CICD Pipeline Maven1
+name: CICD Pipeline
 
 on:
   push:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
@@ -15,23 +14,38 @@ jobs:
     runs-on: self-hosted
 
     steps:
-      - name: Checkout repository (SHA-256)
+      # 1. Clean temporary checkout directory
+      - name: Clean old workspace
+        run: |
+          rm -rf "$RUNNER_TEMP/sha256-checkout"
+          mkdir -p "$RUNNER_TEMP/sha256-checkout"
+
+          df -h
+
+      # 2. Checkout SHA-256 repository
+      - name: Checkout repository
         env:
           REPO_URL: https://github.com/${{ github.repository }}.git
           COMMIT_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p "$GITHUB_WORKSPACE"
-          cd "$GITHUB_WORKSPACE"
+          cd "$RUNNER_TEMP/sha256-checkout"
 
           git init --object-format=sha256
 
           git remote add origin "$REPO_URL"
 
-          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)" fetch origin "$COMMIT_SHA"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w 0)" \
+            fetch --depth=1 origin "$COMMIT_SHA"
 
-          git checkout FETCH_HEAD
+          git checkout --detach FETCH_HEAD
 
+          git rev-parse --show-object-format
+          git log -1 --oneline
+
+          echo "PROJECT_DIR=$RUNNER_TEMP/sha256-checkout" >> "$GITHUB_ENV"
+
+      # 3. Set up Java 21
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -39,10 +53,29 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      # 4. Verify Java and Maven
       - name: Verify Java and Maven
         run: |
           java -version
           mvn -version
+          df -h
 
+      # 5. Build Maven project
       - name: Build with Maven
-        run: mvn -B clean package --file pom.xml
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          mvn -B -ntp clean package --file pom.xml
+
+      # 6. Display disk usage
+      - name: Check disk space
+        if: always()
+        run: |
+          df -h
+          du -sh "$RUNNER_TEMP/sha256-checkout" || true
+
+      # 7. Cleanup temporary checkout
+      - name: Cleanup
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/sha256-checkout"
+          df -h
