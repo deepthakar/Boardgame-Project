@@ -1,4 +1,4 @@
-name: CICD Pipeline Maven
+name: CICD Pipeline Maven1
 
 on:
   push:
